@@ -100,13 +100,21 @@ jobs:
         run: |
           while [ "$(openstack zone list -f value --status PENDING)" != "" ]; do date; openstack zone list -f value; sleep 1; done
 
+      - name: Create reverse zone 2.0.192.in-addr.arpa
+        run: |
+          openstack zone create --email admin@example.com 2.0.192.in-addr.arpa.
+
+      - name: Wait for reverse zone creation
+        run: |
+          while [ "$(openstack zone list -f value --status PENDING)" != "" ]; do date; openstack zone list -f value; sleep 1; done
+
       - name: Start external-dns-openstack-webhook in background
         run: |
           ./build/bin/external-dns-openstack-webhook >/tmp/external-dns-openstack-webhook.log 2>&1 &
 
       - name: Run external-dns
         working-directory: ./external-dns
-        run: ./build/external-dns --txt-owner-id my-cluster-id --provider webhook --source fake --policy sync --log-level=debug --once 2>&1
+        run: ./build/external-dns --txt-owner-id my-cluster-id --provider webhook --source fake --policy sync --managed-record-types=A --managed-record-types=AAAA --managed-record-types=CNAME --managed-record-types=PTR --log-level=debug --once 2>&1
 
       - name: Show /tmp/external-dns-openstack-webhook.log
         run: cat /tmp/external-dns-openstack-webhook.log
@@ -124,10 +132,11 @@ jobs:
 
       - name: Check created entries
         run: |
-          if [ $(openstack recordset list all -f value | grep -c " TXT ") -ne 3 ]; then exit 1; fi
+          if [ $(openstack recordset list all -f value | grep -c " TXT ") -ne 4 ]; then exit 1; fi
           if [ $(openstack recordset list all -f value | grep -c " A ") -ne 1 ]; then exit 2; fi
           if [ $(openstack recordset list all -f value | grep -c " AAAA ") -ne 1 ]; then exit 3; fi
           if [ $(openstack recordset list all -f value | grep -c " CNAME ") -ne 1 ]; then exit 4; fi
+          if [ $(openstack recordset list all -f value | grep -c " PTR ") -ne 1 ]; then exit 5; fi
 
       # Designate holding the records is not enough: Records() previously dropped AAAA recordsets,
       # so external-dns never saw them as existing and kept trying to recreate them.
@@ -138,6 +147,17 @@ jobs:
           jq -e '[.[] | select(.recordType == "A")] | length == 1' /tmp/records.json
           jq -e '[.[] | select(.recordType == "AAAA")] | length == 1' /tmp/records.json
           jq -e '[.[] | select(.recordType == "CNAME")] | length == 1' /tmp/records.json
+          jq -e '[.[] | select(.recordType == "PTR")] | length == 1' /tmp/records.json
+          jq -e '[.[] | select(.recordType == "PTR")][0].dnsName | endswith(".2.0.192.in-addr.arpa")' /tmp/records.json
+          jq -e '[.[] | select(.recordType == "PTR")][0].targets[0] | endswith(".example.com")' /tmp/records.json
+
+      # Records() sees the PTR now, so a second run must not try to create it again.
+      - name: Run external-dns again and check that nothing is recreated
+        working-directory: ./external-dns
+        run: |
+          ./build/external-dns --txt-owner-id my-cluster-id --provider webhook --source fake --policy sync --managed-record-types=A --managed-record-types=AAAA --managed-record-types=CNAME --managed-record-types=PTR --log-level=debug --once 2>&1
+          if [ $(openstack recordset list all -f value | grep -c " PTR ") -ne 1 ]; then exit 1; fi
+          if [ $(openstack recordset list all -f value | grep -c " TXT ") -ne 4 ]; then exit 2; fi
 
       - name: Create zone all-projects.test in alt_demo project
         run: |
