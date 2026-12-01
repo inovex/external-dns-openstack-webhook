@@ -170,6 +170,21 @@ func (p designateProvider) Records(ctx context.Context) ([]*endpoint.Endpoint, e
 	return result, nil
 }
 
+// AdjustEndpoints clears the set identifier of every endpoint.
+func (p designateProvider) AdjustEndpoints(endpoints []*endpoint.Endpoint) ([]*endpoint.Endpoint, error) {
+	cleared := 0
+	for _, ep := range endpoints {
+		if ep.SetIdentifier != "" {
+			ep.SetIdentifier = ""
+			cleared++
+		}
+	}
+	if cleared > 0 {
+		log.Warnf("Ignoring the set identifier of %d endpoints: Designate does not support set identifiers", cleared)
+	}
+	return endpoints, nil
+}
+
 // temporary structure to hold recordset parameters so that we could aggregate endpoints into recordsets
 type recordSet struct {
 	dnsName     string
@@ -252,6 +267,10 @@ func (p designateProvider) ApplyChanges(ctx context.Context, changes *plan.Chang
 	}
 
 	recordSets := map[string]*recordSet{}
+	// Deletes come first so that a create of the same target wins.
+	for _, ep := range changes.Delete {
+		addEndpoint(ep, recordSets, endpoints, true)
+	}
 	for _, ep := range changes.Create {
 		addEndpoint(ep, recordSets, endpoints, false)
 	}
@@ -260,9 +279,6 @@ func (p designateProvider) ApplyChanges(ctx context.Context, changes *plan.Chang
 	}
 	for _, ep := range changes.UpdateNew {
 		addEndpoint(ep, recordSets, endpoints, false)
-	}
-	for _, ep := range changes.Delete {
-		addEndpoint(ep, recordSets, endpoints, true)
 	}
 
 	for _, rs := range recordSets {
