@@ -739,3 +739,177 @@ func TestGetHostZoneID(t *testing.T) {
 		})
 	}
 }
+
+func TestDesignateAdjustEndpointsClearsSetIdentifier(t *testing.T) {
+	client := newFakeDesignateClient()
+	endpoints := []*endpoint.Endpoint{
+		{
+			DNSName:       "www.somezone.test",
+			RecordType:    endpoint.RecordTypeA,
+			Targets:       endpoint.Targets{"10.1.1.1"},
+			SetIdentifier: "fake",
+			RecordTTL:     120,
+			Labels:        map[string]string{"owner": "me"},
+		},
+		{
+			DNSName:    "ftp.somezone.test",
+			RecordType: endpoint.RecordTypeA,
+			Targets:    endpoint.Targets{"10.1.1.2"},
+			Labels:     map[string]string{},
+		},
+	}
+
+	adjusted, err := client.ToProvider().AdjustEndpoints(endpoints)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	expected := []*endpoint.Endpoint{
+		{
+			DNSName:    "www.somezone.test",
+			RecordType: endpoint.RecordTypeA,
+			Targets:    endpoint.Targets{"10.1.1.1"},
+			RecordTTL:  120,
+			Labels:     map[string]string{"owner": "me"},
+		},
+		{
+			DNSName:    "ftp.somezone.test",
+			RecordType: endpoint.RecordTypeA,
+			Targets:    endpoint.Targets{"10.1.1.2"},
+			Labels:     map[string]string{},
+		},
+	}
+	if !reflect.DeepEqual(adjusted, expected) {
+		t.Errorf("expected %v, got %v", expected, adjusted)
+	}
+}
+
+// With a set identifier on the desired side only, external-dns plans a delete and a create per record.
+func TestDesignateNoChangesPlannedWithSetIdentifier(t *testing.T) {
+	client := newFakeDesignateClient()
+	ctx := context.TODO()
+	zoneID := client.AddZone(ctx, zones.Zone{Name: "somezone.test.", Type: "PRIMARY", Status: "ACTIVE"})
+	_, err := client.CreateRecordSet(ctx, zoneID, recordsets.CreateOpts{
+		Name:    "www.somezone.test.",
+		Type:    endpoint.RecordTypeA,
+		Records: []string{"10.1.1.1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prov := client.ToProvider()
+	current, err := prov.Records(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desired, err := prov.AdjustEndpoints([]*endpoint.Endpoint{
+		{
+			DNSName:       "www.somezone.test",
+			RecordType:    endpoint.RecordTypeA,
+			Targets:       endpoint.Targets{"10.1.1.1"},
+			SetIdentifier: "fake",
+			Labels:        map[string]string{},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	changes := (&plan.Plan{
+		Policies:       []plan.Policy{&plan.SyncPolicy{}},
+		Current:        current,
+		Desired:        desired,
+		ManagedRecords: []string{endpoint.RecordTypeA},
+	}).Calculate().Changes
+
+	if len(changes.Create)+len(changes.UpdateOld)+len(changes.UpdateNew)+len(changes.Delete) != 0 {
+		t.Errorf("expected no changes, got %+v", changes)
+	}
+}
+
+func TestDesignateCreateAndDeleteOfSameRecordSetKeepsRecords(t *testing.T) {
+	client := newFakeDesignateClient()
+	ctx := context.TODO()
+	zoneID := client.AddZone(ctx, zones.Zone{Name: "somezone.test.", Type: "PRIMARY", Status: "ACTIVE"})
+	rsID, err := client.CreateRecordSet(ctx, zoneID, recordsets.CreateOpts{
+		Name:    "www.somezone.test.",
+		Type:    endpoint.RecordTypeA,
+		Records: []string{"10.1.1.1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prov := client.ToProvider()
+	current, err := prov.Records(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := &plan.Changes{
+		Create: []*endpoint.Endpoint{
+			{
+				DNSName:    "www.somezone.test",
+				RecordType: endpoint.RecordTypeA,
+				Targets:    endpoint.Targets{"10.1.1.1"},
+				Labels:     map[string]string{},
+			},
+		},
+		Delete: current,
+	}
+
+	if err := prov.ApplyChanges(ctx, changes); err != nil {
+		t.Fatal(err)
+	}
+
+	var got []*recordsets.RecordSet
+	client.ForEachRecordSet(ctx, zoneID, func(recordSet *recordsets.RecordSet) error {
+		got = append(got, recordSet)
+		return nil
+	})
+	if len(got) != 1 || got[0].ID != rsID || !reflect.DeepEqual(got[0].Records, []string{"10.1.1.1"}) {
+		t.Errorf("expected record set %s with [10.1.1.1], got %v", rsID, got)
+	}
+}
+
+// Regression guard: this passes with either order of deletes and creates.
+func TestDesignateCreateAndDeleteOfSameRecordSetWithNewTarget(t *testing.T) {
+	client := newFakeDesignateClient()
+	ctx := context.TODO()
+	zoneID := client.AddZone(ctx, zones.Zone{Name: "somezone.test.", Type: "PRIMARY", Status: "ACTIVE"})
+	_, err := client.CreateRecordSet(ctx, zoneID, recordsets.CreateOpts{
+		Name:    "www.somezone.test.",
+		Type:    endpoint.RecordTypeA,
+		Records: []string{"10.1.1.1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prov := client.ToProvider()
+	current, err := prov.Records(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := &plan.Changes{
+		Create: []*endpoint.Endpoint{
+			{
+				DNSName:    "www.somezone.test",
+				RecordType: endpoint.RecordTypeA,
+				Targets:    endpoint.Targets{"10.1.1.2"},
+				Labels:     map[string]string{},
+			},
+		},
+		Delete: current,
+	}
+
+	if err := prov.ApplyChanges(ctx, changes); err != nil {
+		t.Fatal(err)
+	}
+
+	var got []*recordsets.RecordSet
+	client.ForEachRecordSet(ctx, zoneID, func(recordSet *recordsets.RecordSet) error {
+		got = append(got, recordSet)
+		return nil
+	})
+	if len(got) != 1 || !reflect.DeepEqual(got[0].Records, []string{"10.1.1.2"}) {
+		t.Errorf("expected one record set with [10.1.1.2], got %v", got)
+	}
+}
