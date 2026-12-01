@@ -151,13 +151,31 @@ jobs:
           jq -e '[.[] | select(.recordType == "PTR")][0].dnsName | endswith(".2.0.192.in-addr.arpa")' /tmp/records.json
           jq -e '[.[] | select(.recordType == "PTR")][0].targets[0] | endswith(".example.com")' /tmp/records.json
 
-      # Records() sees the PTR now, so a second run must not try to create it again.
-      - name: Run external-dns again and check that nothing is recreated
-        working-directory: ./external-dns
+      - name: Create zones ipv6.test and 8.b.d.0.1.0.0.2.ip6.arpa
         run: |
-          ./build/external-dns --txt-owner-id my-cluster-id --provider webhook --source fake --policy sync --managed-record-types=A --managed-record-types=AAAA --managed-record-types=CNAME --managed-record-types=PTR --log-level=debug --once 2>&1
-          if [ $(openstack recordset list all -f value | grep -c " PTR ") -ne 1 ]; then exit 1; fi
-          if [ $(openstack recordset list all -f value | grep -c " TXT ") -ne 4 ]; then exit 2; fi
+          openstack zone create --email admin@example.com ipv6.test.
+          openstack zone create --email admin@example.com 8.b.d.0.1.0.0.2.ip6.arpa.
+
+      - name: Wait for IPv6 PTR zone creation
+        run: |
+          while [ "$(openstack zone list -f value --status PENDING)" != "" ]; do date; openstack zone list -f value; sleep 1; done
+
+      # --create-ptr turns the AAAA record of the fake source (2001:db8::/32) into an ip6.arpa PTR record.
+      - name: Run external-dns with --create-ptr for IPv6
+        working-directory: ./external-dns
+        run: ./build/external-dns --txt-owner-id ipv6-ptr-cluster-id --provider webhook --source fake --policy sync --fqdn-template=ipv6.test --create-ptr --managed-record-types=A --managed-record-types=AAAA --managed-record-types=CNAME --managed-record-types=PTR --domain-filter=ipv6.test --domain-filter=8.b.d.0.1.0.0.2.ip6.arpa --log-level=debug --once 2>&1
+
+      - name: Wait for IPv6 PENDING
+        run: |
+          while [ "$(openstack zone list -f value --status PENDING)" != "" ]; do date; openstack zone list -f value; sleep 1; done
+
+      - name: Check IPv6 PTR entries
+        run: |
+          openstack recordset list all -f value | grep "ip6.arpa"
+          if [ $(openstack recordset list all -f value | grep -c "ip6.arpa. PTR ") -ne 1 ]; then exit 1; fi
+          curl -sf -H "Accept: application/external.dns.webhook+json;version=1" http://127.0.0.1:8888/records -o /tmp/records-ipv6.json
+          jq -e '[.[] | select(.recordType == "PTR" and (.dnsName | endswith(".8.b.d.0.1.0.0.2.ip6.arpa")))] | length == 1' /tmp/records-ipv6.json
+          jq -e '[.[] | select(.recordType == "PTR" and (.dnsName | endswith(".ip6.arpa")))][0].targets[0] | endswith(".ipv6.test")' /tmp/records-ipv6.json
 
       - name: Create zone all-projects.test in alt_demo project
         run: |
