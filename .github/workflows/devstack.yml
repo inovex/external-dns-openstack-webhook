@@ -139,6 +139,17 @@ jobs:
           jq -e '[.[] | select(.recordType == "AAAA")] | length == 1' /tmp/records.json
           jq -e '[.[] | select(.recordType == "CNAME")] | length == 1' /tmp/records.json
 
+      # The fake source sets a set identifier that Designate cannot store. A second run must change nothing.
+      - name: Run external-dns again and check that nothing changes
+        working-directory: ./external-dns
+        run: |
+          openstack recordset list all -f value -c id -c name -c type -c records | sort > /tmp/recordsets-before.txt
+          ./build/external-dns --txt-owner-id my-cluster-id --provider webhook --source fake --policy sync --log-level=debug --once 2>&1
+          while [ "$(openstack zone list -f value --status PENDING)" != "" ]; do date; openstack zone list -f value; sleep 1; done
+          openstack recordset list all -f value -c id -c name -c type -c records | sort > /tmp/recordsets-after.txt
+          diff /tmp/recordsets-before.txt /tmp/recordsets-after.txt
+          if grep -q "Deleting records" /tmp/external-dns-openstack-webhook.log; then exit 1; fi
+
       - name: Create zone all-projects.test in alt_demo project
         run: |
           openstack --os-cloud devstack-alt zone create --email admin@example.com all-projects.test.
