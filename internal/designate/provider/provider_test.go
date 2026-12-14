@@ -739,3 +739,40 @@ func TestGetHostZoneID(t *testing.T) {
 		})
 	}
 }
+
+func TestCanonicalizeDomainNames(t *testing.T) {
+	tests := []struct {
+		name    string
+		domains []string
+		want    []string
+	}{
+		{
+			name:    "appends missing trailing dot",
+			domains: []string{"somezone.test"},
+			want:    []string{"somezone.test."},
+		},
+		{
+			name:    "keeps existing trailing dot",
+			domains: []string{"somezone.test."},
+			want:    []string{"somezone.test."},
+		},
+		{
+			name:    "lowercases names",
+			domains: []string{"SomeZone.Test", "OTHER.Test."},
+			want:    []string{"somezone.test.", "other.test."},
+		},
+		{
+			name:    "mixed targets keep order",
+			domains: []string{"B.Test", "a.test.", "C.TEST"},
+			want:    []string{"b.test.", "a.test.", "c.test."},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := canonicalizeDomainNames(tt.domains)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("canonicalizeDomainNames(%q) = %q, want %q", tt.domains, got, tt.want)
+			}
+		})
+	}
+}
