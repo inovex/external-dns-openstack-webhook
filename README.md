@@ -55,6 +55,13 @@ An existing file can be converted into a Secret via kubectl:
 kubectl create secret generic oscloudsyaml --namespace external-dns --from-file=clouds.yaml
 ```
 
+## Set identifiers
+
+Designate has no weighted or routed record sets, so the webhook ignores the set identifier of every endpoint
+(the `external-dns.alpha.kubernetes.io/set-identifier` annotation and the `setIdentifier` field of a `DNSEndpoint`).
+It logs one warning per sync when it clears an identifier. Two endpoints with the same name and type but different
+identifiers end up in one record set.
+
 ## Debugging
 
 The webhook provider itself logs most / all of its actions. If debugging the communication with then OpenStack (Designate) API is required one can set the environment variable.
