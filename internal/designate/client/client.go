@@ -61,8 +61,8 @@ type designateClient struct {
 }
 
 // factory function for the DesignateClientInterface
-func NewDesignateClient(allProjects bool) (DesignateClientInterface, error) {
-	serviceClient, err := createDesignateServiceClient()
+func NewDesignateClient(allProjects, httpMetrics bool) (DesignateClientInterface, error) {
+	serviceClient, err := createDesignateServiceClient(httpMetrics)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +70,7 @@ func NewDesignateClient(allProjects bool) (DesignateClientInterface, error) {
 }
 
 // authenticate in OpenStack and obtain Designate service endpoint
-func createDesignateServiceClient() (*gophercloud.ServiceClient, error) {
+func createDesignateServiceClient(httpMetrics bool) (*gophercloud.ServiceClient, error) {
 	ctx := context.Background()
 
 	authOptions, endpointOptions, tlsConfig, err := clouds.Parse()
@@ -79,7 +79,16 @@ func createDesignateServiceClient() (*gophercloud.ServiceClient, error) {
 	}
 	authOptions.AllowReauth = true
 
-	providerClient, err := config.NewProviderClient(ctx, authOptions, config.WithTLSConfig(tlsConfig))
+	// config.WithTLSConfig would replace the instrumented transport
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = tlsConfig
+	var rt http.RoundTripper = transport
+	if httpMetrics {
+		log.Info("HTTP client metrics enabled")
+		rt = metrics.HTTPClient.InstrumentTransport(rt)
+	}
+
+	providerClient, err := config.NewProviderClient(ctx, authOptions, config.WithHTTPClient(http.Client{Transport: rt}))
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +97,7 @@ func createDesignateServiceClient() (*gophercloud.ServiceClient, error) {
 	if os.Getenv("OS_DEBUG") != "" {
 		providerClient.HTTPClient = http.Client{
 			Transport: &client.RoundTripper{
-				Rt:     &http.Transport{},
+				Rt:     rt,
 				Logger: &client.DefaultLogger{},
 			},
 		}
