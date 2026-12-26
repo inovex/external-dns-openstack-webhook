@@ -60,6 +60,21 @@ kubectl create secret generic oscloudsyaml --namespace external-dns --from-file=
 The webhook provider itself logs most / all of its actions. If debugging the communication with then OpenStack (Designate) API is required one can set the environment variable.
 `OS_DEBUG=1` to have all of the API requests logged. As this might leak sensitive data, use for bug hunting only.
 
+## HTTP client metrics
+
+Start the webhook with `--http-client-metrics` to instrument the HTTP transport used towards OpenStack (Keystone authentication and Designate calls). The metrics are exposed on the status server's `/metrics` endpoint and are labelled with the `host` (including the port, if any) the request was sent to:
+
+| Metric | Labels |
+| --- | --- |
+| `external_dns_webhook_http_client_requests_total` | `host`, `code`, `method` |
+| `external_dns_webhook_http_client_request_errors_total` | `host`, `method` |
+| `external_dns_webhook_http_client_request_duration_seconds` | `host`, `code`, `method` |
+| `external_dns_webhook_http_client_in_flight_requests` | `host` |
+
+Requests that fail without a response (DNS, connection, TLS or timeout errors) are only counted in `request_errors_total`. Error responses such as a `500` are counted in `requests_total` with their status `code`.
+
+The flag is off by default, in which case none of these series are emitted.
+
 ## Bugs or feature requests
 
 This webhook certainly still contains bugs or lacks certain features.
