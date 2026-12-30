@@ -401,6 +401,56 @@ out:
 	}
 }
 
+func TestDesignateCNAMEAdjustEndpoints(t *testing.T) {
+	client := newFakeDesignateClient()
+	ctx := context.TODO()
+
+	zoneID := client.AddZone(ctx, zones.Zone{
+		Name:   "anotherzone.test.",
+		Type:   "PRIMARY",
+		Status: "ACTIVE",
+	})
+	_, err := client.CreateRecordSet(ctx, zoneID, recordsets.CreateOpts{
+		Name:    "db.anotherzone.test.",
+		Type:    endpoint.RecordTypeCNAME,
+		Records: []string{"sql.anotherzone.test."},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	current, err := client.ToProvider().Records(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(current) != 1 {
+		t.Fatalf("expected 1 current endpoint, got %d", len(current))
+	}
+
+	desired := &endpoint.Endpoint{
+		DNSName:    current[0].DNSName,
+		RecordType: endpoint.RecordTypeCNAME,
+		Targets:    endpoint.Targets{"sql.anotherzone.test."},
+		Labels:     map[string]string{},
+	}
+	adjusted, err := client.ToProvider().AdjustEndpoints([]*endpoint.Endpoint{desired})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := adjusted[0].Targets; !reflect.DeepEqual(got, endpoint.Targets{"sql.anotherzone.test"}) {
+		t.Fatalf("expected normalized CNAME target, got %v", got)
+	}
+
+	planned := (&plan.Plan{
+		Current:        current,
+		Desired:        adjusted,
+		ManagedRecords: []string{endpoint.RecordTypeCNAME},
+	}).Calculate()
+	if planned.Changes.HasChanges() {
+		t.Fatalf("expected no changes after CNAME normalization, got %+v", planned.Changes)
+	}
+}
+
 func TestDesignateCreateRecords(t *testing.T) {
 	client := newFakeDesignateClient()
 	testDesignateCreateRecords(t, client)

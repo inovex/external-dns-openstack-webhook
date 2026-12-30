@@ -167,6 +167,20 @@ func (p designateProvider) Records(ctx context.Context) ([]*endpoint.Endpoint, e
 	return result, nil
 }
 
+// AdjustEndpoints keeps CNAME targets in the same form as Records so equivalent
+// fully-qualified names do not cause repeated updates.
+func (p designateProvider) AdjustEndpoints(endpoints []*endpoint.Endpoint) ([]*endpoint.Endpoint, error) {
+	for _, ep := range endpoints {
+		if ep == nil || ep.RecordType != endpoint.RecordTypeCNAME {
+			continue
+		}
+		for i, target := range ep.Targets {
+			ep.Targets[i] = strings.TrimSuffix(target, ".")
+		}
+	}
+	return endpoints, nil
+}
+
 // temporary structure to hold recordset parameters so that we could aggregate endpoints into recordsets
 type recordSet struct {
 	dnsName     string
