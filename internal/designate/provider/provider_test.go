@@ -485,6 +485,56 @@ func TestDesignatePTRRecords(t *testing.T) {
 	}
 }
 
+func TestDesignatePTRAdjustEndpoints(t *testing.T) {
+	client := newFakeDesignateClient()
+	ctx := context.TODO()
+
+	zoneID := client.AddZone(ctx, zones.Zone{
+		Name:   "116.31.10.in-addr.arpa.",
+		Type:   "PRIMARY",
+		Status: "ACTIVE",
+	})
+	_, err := client.CreateRecordSet(ctx, zoneID, recordsets.CreateOpts{
+		Name:    "213.116.31.10.in-addr.arpa.",
+		Type:    endpoint.RecordTypePTR,
+		Records: []string{"gitlab.somezone.test."},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	current, err := client.ToProvider().Records(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(current) != 1 {
+		t.Fatalf("expected 1 current endpoint, got %d", len(current))
+	}
+
+	desired := &endpoint.Endpoint{
+		DNSName:    current[0].DNSName,
+		RecordType: endpoint.RecordTypePTR,
+		Targets:    endpoint.Targets{"gitlab.somezone.test."},
+		Labels:     map[string]string{},
+	}
+	adjusted, err := client.ToProvider().AdjustEndpoints([]*endpoint.Endpoint{desired})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := adjusted[0].Targets; !reflect.DeepEqual(got, endpoint.Targets{"gitlab.somezone.test"}) {
+		t.Fatalf("expected normalized PTR target, got %v", got)
+	}
+
+	planned := (&plan.Plan{
+		Current:        current,
+		Desired:        adjusted,
+		ManagedRecords: []string{endpoint.RecordTypePTR},
+	}).Calculate()
+	if planned.Changes.HasChanges() {
+		t.Fatalf("expected no changes after PTR normalization, got %+v", planned.Changes)
+	}
+}
+
 func TestDesignateCreatePTRRecord(t *testing.T) {
 	for _, target := range []string{"gitlab.somezone.test", "gitlab.somezone.test."} {
 		t.Run(target, func(t *testing.T) {

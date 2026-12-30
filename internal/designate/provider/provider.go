@@ -168,11 +168,11 @@ func (p designateProvider) Records(ctx context.Context) ([]*endpoint.Endpoint, e
 	return result, nil
 }
 
-// AdjustEndpoints keeps CNAME targets in the same form as Records so equivalent
+// AdjustEndpoints keeps CNAME and PTR targets in the same form as Records so equivalent
 // fully-qualified names do not cause repeated updates.
 func (p designateProvider) AdjustEndpoints(endpoints []*endpoint.Endpoint) ([]*endpoint.Endpoint, error) {
 	for _, ep := range endpoints {
-		if ep == nil || ep.RecordType != endpoint.RecordTypeCNAME {
+		if ep == nil || (ep.RecordType != endpoint.RecordTypeCNAME && ep.RecordType != endpoint.RecordTypePTR) {
 			continue
 		}
 		for i, target := range ep.Targets {
