@@ -129,7 +129,8 @@ func getHostZoneID(hostname string, managedZones map[string]string) string {
 // isTypeSupported returns whether recordType is a type this provider reads back from Designate.
 func isTypeSupported(recordType string) bool {
 	switch recordType {
-	case endpoint.RecordTypeA, endpoint.RecordTypeAAAA, endpoint.RecordTypeTXT, endpoint.RecordTypeCNAME:
+	case endpoint.RecordTypeA, endpoint.RecordTypeAAAA, endpoint.RecordTypeTXT, endpoint.RecordTypeCNAME,
+		endpoint.RecordTypePTR:
 		return true
 	default:
 		return false
@@ -167,11 +168,11 @@ func (p designateProvider) Records(ctx context.Context) ([]*endpoint.Endpoint, e
 	return result, nil
 }
 
-// AdjustEndpoints keeps CNAME targets in the same form as Records so equivalent
+// AdjustEndpoints keeps CNAME and PTR targets in the same form as Records so equivalent
 // fully-qualified names do not cause repeated updates.
 func (p designateProvider) AdjustEndpoints(endpoints []*endpoint.Endpoint) ([]*endpoint.Endpoint, error) {
 	for _, ep := range endpoints {
-		if ep == nil || ep.RecordType != endpoint.RecordTypeCNAME {
+		if ep == nil || (ep.RecordType != endpoint.RecordTypeCNAME && ep.RecordType != endpoint.RecordTypePTR) {
 			continue
 		}
 		for i, target := range ep.Targets {
@@ -218,7 +219,7 @@ func addEndpoint(ep *endpoint.Endpoint, recordSets map[string]*recordSet, oldEnd
 		}
 	}
 	targets := ep.Targets
-	if ep.RecordType == endpoint.RecordTypeCNAME {
+	if ep.RecordType == endpoint.RecordTypeCNAME || ep.RecordType == endpoint.RecordTypePTR {
 		targets = canonicalizeDomainNames(targets)
 	}
 	for _, t := range targets {
